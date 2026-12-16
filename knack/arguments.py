@@ -75,7 +75,7 @@ class CLICommandArgument(object):
         if name == 'options':
             return {key: value for key, value in self.type.settings.items()
                     if key != 'options' and key not in self.NAMED_ARGUMENTS and
-                    not value == CLIArgumentType.REMOVE}
+                    not (isinstance(value, str) and value == CLIArgumentType.REMOVE)}
         if name == 'choices':
             return self.type.settings.get(name, None)
 

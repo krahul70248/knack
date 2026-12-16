@@ -12,55 +12,36 @@ import re
 from .arguments import CLICommandArgument
 
 
+# Only field lists at the start of a line delimit command help. A Sphinx
+# role such as :class:`Name` may occur inside a type or description.
+_FIELD = re.compile(r'^\s*:(?:param|type|returns?|rtype|raises?|except|yields?)(?:\s|:)')
+_PARAM = re.compile(r'^\s*:param\s+(?:(?:[^:\n]|:[\w.]+:`[^`]*`)+?\s+)?(\*{0,2}[\w-]+)\s*:(.*)$')
+
+
 def extract_full_summary_from_signature(operation):
     """ Extract the summary from the docstring of the command. """
-    lines = inspect.getdoc(operation)
-    regex = r'\s*(:param)\s+(.+?)\s*:(.*)'
-    summary = ''
-    if lines:
-        match = re.search(regex, lines)
-        summary = lines[:match.regs[0][0]] if match else lines
-
-    summary = summary.replace('\n', ' ').replace('\r', '')
-    return summary
+    summary = []
+    for line in (inspect.getdoc(operation) or '').splitlines():
+        if _FIELD.match(line):
+            break
+        summary.append(line)
+    return ' '.join(summary).rstrip()
 
 
 def option_descriptions(operation):
     """ Extract parameter help from docstring of the command. """
-    lines = inspect.getdoc(operation)
-
-    if not lines:
-        return {}
-
-    param_breaks = ["'''", '"""', ':param', ':type', ':return', ':rtype']
-    option_descs = {}
-
-    lines = lines.splitlines()
-    index = 0
-    while index < len(lines):
-        l = lines[index]
-        regex = r'\s*(:param)\s+(.+?)\s*:(.*)'
-        match = re.search(regex, l)
-        if not match:
-            index += 1
-            continue
-
-        # 'arg name' portion might have type info, we don't need it
-        arg_name = str.split(match.group(2))[-1]
-        arg_desc = match.group(3).strip()
-        # look for more descriptions on subsequent lines
-        index += 1
-        while index < len(lines):
-            temp = lines[index].strip()
-            if any(temp.startswith(x) for x in param_breaks):
-                break
-            if temp:
-                arg_desc += (' ' + temp)
-            index += 1
-
-        option_descs[arg_name] = arg_desc
-
-    return option_descs
+    descriptions = {}
+    name = None
+    for line in (inspect.getdoc(operation) or '').splitlines():
+        match = _PARAM.match(line)
+        if match:
+            name = match.group(1).lstrip('*')
+            descriptions[name] = match.group(2).strip()
+        elif _FIELD.match(line):
+            name = None
+        elif name and line.strip():
+            descriptions[name] = (descriptions[name] + ' ' + line.strip()).strip()
+    return descriptions
 
 
 def extract_args_from_signature(operation, excluded_params=None):
@@ -71,13 +52,17 @@ def extract_args_from_signature(operation, excluded_params=None):
     args = sig.parameters
 
     arg_docstring_help = option_descriptions(operation)
-    excluded_params = excluded_params or ['self', 'kwargs']
+    if excluded_params is None:
+        excluded_params = ['self', 'kwargs']
 
-    for arg_name in [a for a in args if a not in excluded_params]:
-        default = args[arg_name].default
-        required = default == inspect.Parameter.empty
+    for arg_name, parameter in args.items():
+        if arg_name in excluded_params or parameter.kind in (inspect.Parameter.VAR_POSITIONAL,
+                                                             inspect.Parameter.VAR_KEYWORD):
+            continue
+        default = parameter.default
+        required = default is inspect.Parameter.empty
         action = 'store_' + str(not default).lower() if isinstance(default, bool) else None
-        command_argument_default = default if default != inspect.Parameter.empty else None
+        command_argument_default = None if required else default
         options_list = ['--' + arg_name.replace('_', '-')]
         help_str = arg_docstring_help.get(arg_name)
 
