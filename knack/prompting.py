@@ -23,7 +23,7 @@ def _input(msg):
 
 
 def verify_is_a_tty():
-    if not sys.stdin.isatty():
+    if sys.stdin is None or not sys.stdin.isatty():
         logger.debug('No tty available.')
         raise NoTTYException()
 

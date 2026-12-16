@@ -49,7 +49,9 @@ class _CustomStreamHandler(logging.StreamHandler):
 
     @classmethod
     def wrap_with_color(cls, level_name, msg):
-        color_marker = color_map[level_name.lower()]
+        color_marker = color_map.get(level_name.lower())
+        if color_marker is None:
+            return msg
         return '{}{}{}'.format(color_marker, msg, color_map['reset'])
 
     def __init__(self, log_level_config, log_format, enable_color):
@@ -135,6 +137,8 @@ class CLILogging:  # pylint: disable=too-many-instance-attributes
 
     def _determine_log_level(self, args):
         """ Get verbose level by reading the arguments. """
+        if '--' in args:
+            args = args[:args.index('--')]
         # arguments have higher precedence than config
         if CLILogging.ONLY_SHOW_ERRORS_FLAG in args:
             if CLILogging.DEBUG_FLAG in args or CLILogging.VERBOSE_FLAG in args:

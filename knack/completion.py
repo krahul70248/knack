@@ -13,7 +13,7 @@ ARGCOMPLETE_ENV_NAME = '_ARGCOMPLETE'
 
 class CaseInsensitiveChoicesCompleter(argcomplete.completers.ChoicesCompleter):
     def __call__(self, prefix, **kwargs):
-        return (c for c in self.choices if c.lower().startswith(prefix.lower()))
+        return (c for c in map(str, self.choices) if c.lower().startswith(prefix.lower()))
 
 
 # Override the choices completer with one that is case insensitive
@@ -37,9 +37,16 @@ class CLICompletion(object):
     def get_completion_args(self, is_completion=False, comp_line=None):
         """ Get the args that will be used to tab completion if completion is active. """
         is_completion = is_completion or os.environ.get(ARGCOMPLETE_ENV_NAME)
-        comp_line = comp_line or os.environ.get('COMP_LINE')
-        # The first item is the exe name so ignore that.
-        return comp_line.split()[1:] if is_completion and comp_line else None
+        if comp_line is None:
+            comp_line = os.environ.get('COMP_LINE')
+        if not is_completion or not comp_line:
+            return None
+        # Use the same token boundaries as argcomplete, even inside an open quote.
+        from argcomplete.lexers import split_line
+        _, prefix, _, words, _ = split_line(comp_line)
+        if prefix:
+            words.append(prefix)
+        return words[1:]
 
     def enable_autocomplete(self, parser):
         if self.cli_ctx.data['completer_active']:

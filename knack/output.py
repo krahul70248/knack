@@ -5,8 +5,10 @@
 
 import errno
 import json
+import sys
 import traceback
 from collections import OrderedDict
+from collections.abc import Mapping
 from io import StringIO
 
 from .events import EVENT_INVOKER_POST_PARSE_ARGS, EVENT_PARSER_GLOBAL_CREATE
@@ -33,7 +35,7 @@ class _ComplexEncoder(json.JSONEncoder):
 def format_json(obj):
     result = obj.result
     # OrderedDict.__dict__ is always '{}', to persist the data, convert to dict first.
-    input_dict = dict(result) if hasattr(result, '__dict__') else result
+    input_dict = dict(result) if isinstance(result, Mapping) else result
     return json.dumps(input_dict, ensure_ascii=False, indent=2, sort_keys=True, cls=_ComplexEncoder,
                       separators=(',', ': ')) + '\n'
 
@@ -43,13 +45,21 @@ def format_json_color(obj):
     return highlight(format_json(obj), lexers.JsonLexer(), formatters.TerminalFormatter())  # pylint: disable=no-member
 
 
+def _plain_data(value):
+    if isinstance(value, Mapping):
+        return {key: _plain_data(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_data(item) for item in value]
+    return value
+
+
 def format_yaml(obj):
     import yaml
     try:
         return yaml.safe_dump(obj.result, default_flow_style=False, allow_unicode=True)
     except yaml.representer.RepresenterError:
         # yaml.safe_dump fails when obj.result is an OrderedDict. knack's --query implementation converts the result to an OrderedDict. https://github.com/microsoft/knack/blob/af674bfea793ff42ae31a381a21478bae4b71d7f/knack/query.py#L46. # pylint: disable=line-too-long
-        return yaml.safe_dump(json.loads(json.dumps(obj.result)), default_flow_style=False, allow_unicode=True)
+        return yaml.safe_dump(_plain_data(obj.result), default_flow_style=False, allow_unicode=True)
 
 
 def format_yaml_color(obj):
@@ -152,10 +162,11 @@ class OutputProducer(object):
             else:
                 raise
         except UnicodeEncodeError:
+            stream = sys.stdout if out_file is None else out_file
+            encoding = getattr(stream, 'encoding', None) or 'ascii'
             logger.warning("Unable to encode the output with %s encoding. Unsupported characters are discarded.",
-                           out_file.encoding)
-            print(output.encode('ascii', 'ignore').decode('utf-8', 'ignore'),
-                  file=out_file, end='')
+                           encoding)
+            print(output.encode(encoding, 'ignore').decode(encoding), file=stream, end='')
 
     def get_formatter(self, format_type):
         # remove color if stdout is not a tty
@@ -164,6 +175,13 @@ class OutputProducer(object):
         if not self.cli_ctx.enable_color and format_type == 'yamlc':
             return OutputProducer._FORMAT_DICT['yaml']
         return OutputProducer._FORMAT_DICT[format_type]
+
+
+def _sorted_keys(data):
+    try:
+        return sorted(data)
+    except TypeError:
+        return sorted(data, key=str)
 
 
 class _TableOutput(object):  # pylint: disable=too-few-public-methods
@@ -175,12 +193,13 @@ class _TableOutput(object):  # pylint: disable=too-few-public-methods
 
     @staticmethod
     def _capitalize_first_char(x):
+        x = str(x)
         return x[0].upper() + x[1:] if x else x
 
     def _auto_table_item(self, item):
         new_entry = OrderedDict()
         try:
-            keys = sorted(item) if self.should_sort_keys and isinstance(item, dict) else item.keys()
+            keys = _sorted_keys(item) if self.should_sort_keys and isinstance(item, dict) else item.keys()
             for k in keys:
                 if k in _TableOutput.SKIP_KEYS:
                     continue
@@ -235,7 +254,7 @@ class _TsvOutput(object):  # pylint: disable=too-few-public-methods
             if isinstance(data, OrderedDict):
                 values = data.values()
             elif isinstance(data, dict):
-                values = [value for _, value in sorted(data.items())]
+                values = [data[key] for key in _sorted_keys(data)]
             else:
                 values = data
 
